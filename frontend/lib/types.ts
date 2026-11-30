@@ -188,3 +188,62 @@ export type AdvertisingPlatformReadiness = {
   gated_features: string[];
   requirements_note: string;
 };
+
+export type PlatformSpec = {
+  id: string;
+  name: string;
+  badge: string;
+  description: string;
+  aspect_ratios: string[];
+  default_ratio: string;
+  text_limits: Record<string, { recommended: number; max: number }>;
+  cta_options: string[];
+  media_requirements: Record<string, unknown>;
+  rules: string[];
+  coming_soon?: boolean;
+  supports_paid_publishing: boolean;
+};
+
+export type PlatformAdVariant = {
+  headline: string;
+  primary_text: string;
+  description: string;
+  call_to_action: string;
+};
+
+export type PlatformAd = {
+  headline: string;
+  primary_text: string;
+  description?: string;
+  call_to_action: string;
+  aspect_ratio: string;
+  image_id?: string | null;
+  image_url?: string | null;
+  image_prompt?: string;
+  variants: PlatformAdVariant[];
+  selected_variant: number;
+  why_angle?: string;
+};
+
+export type PlatformCheck = {
+  rule: string;
+  status: "PASS" | "WARN" | "FAIL";
+  message: string;
+};
+
+export type PlatformStatus = {
+  status: "READY" | "NEEDS_ATTENTION" | "DRAFT_ONLY";
+  checks: PlatformCheck[];
+};
+
+export type AdDetails = {
+  product_or_offer?: string;
+  website_link?: string;
+  language?: string;
+  tone?: string;
+  goal?: string;
+  daily_budget?: number;
+  duration_days?: number;
+  audience_hints?: string;
+};
+

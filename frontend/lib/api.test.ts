@@ -27,4 +27,28 @@ describe("api", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
     await expect(api("/auth/logout", { method: "POST" })).resolves.toBeUndefined();
   });
+
+  it("handles multi-platform studio endpoints", async () => {
+    respond(200, [{ id: "instagram", name: "Instagram" }]);
+    const { getPlatformSpecs, createDraftFromIdea, updatePlatformAd, regeneratePlatformAds, generatePlatformImage, chatCampaign } = await import("./api");
+    const specs = await getPlatformSpecs();
+    expect(specs[0].id).toBe("instagram");
+
+    respond(200, { id: "c1", platforms: ["instagram", "facebook"] });
+    const draft = await createDraftFromIdea("New shoe launch", ["instagram", "facebook"], { product_or_offer: "Running shoes" });
+    expect(draft.id).toBe("c1");
+
+    respond(200, { id: "c1" });
+    await updatePlatformAd("c1", "instagram", { headline: "Updated headline" });
+
+    respond(200, { id: "c1" });
+    await regeneratePlatformAds("c1", "instagram");
+
+    respond(200, { id: "c1" });
+    await generatePlatformImage("c1", "instagram", "new prompt");
+
+    respond(200, { campaign: { id: "c1" }, reply: "OK", warnings: [] });
+    const turn = await chatCampaign("c1", "make it punchy", "instagram");
+    expect(turn.reply).toBe("OK");
+  });
 });
