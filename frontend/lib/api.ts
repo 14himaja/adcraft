@@ -1,10 +1,18 @@
-export type {
+import type {
   PlatformSpec,
   PlatformAd,
   PlatformStatus,
   PlatformCheck,
   AdDetails,
 } from './types';
+
+export type {
+  PlatformSpec,
+  PlatformAd,
+  PlatformStatus,
+  PlatformCheck,
+  AdDetails,
+};
 
 export class ApiError extends Error {
   constructor(
