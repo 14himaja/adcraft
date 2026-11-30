@@ -3,15 +3,27 @@
 from bson import ObjectId
 from bson.errors import InvalidId
 from gridfs import AsyncGridFSBucket
+from pymongo import ReturnDocument
 
 from app.clock import Clock
 from app.config import Settings
-from app.domain.media import ImageRejected, check_instagram_image
+from app.domain.ad_campaign import missing_fields
+from app.domain.ad_states import AdState
+from app.domain.media import ImageRejected, check_instagram_image, check_linkedin_image
+from app.domain.platform_specs import get_spec
 from app.errors import AppError, NotFound
-from app.media.images import ImageGenerationFailed, ImageGenerator, build_prompt, normalize_square
-from app.services.ad_campaigns import require_editable, update_draft
+from app.media.images import (
+    ImageGenerationFailed,
+    ImageGenerator,
+    build_prompt,
+    normalize_image,
+    target_size_for_platform,
+)
+from app.services.ad_campaigns import get_platform_ad, require_editable
 
 BUCKET = "images"
+
+
 class ImageInvalid(AppError):
     status, code = 422, "IMAGE_REJECTED"
 
@@ -82,29 +94,88 @@ async def list_images(db, user_id) -> list[dict]:
 
 async def delete_image(db, image_id: str, user_id) -> None:
     file = await owned_image(db, image_id, user_id)
-    used = await db.campaigns.find_one({"user_id": user_id, "image_id": str(file["_id"])})
+    str_id = str(file["_id"])
+    used = await db.campaigns.find_one(
+        {
+            "user_id": user_id,
+            "$or": [
+                {"image_id": str_id},
+                {"platform_ads.instagram.image_id": str_id},
+                {"platform_ads.facebook.image_id": str_id},
+                {"platform_ads.linkedin.image_id": str_id},
+            ],
+        }
+    )
     if used:
         raise ImageInUse("Cannot delete an image that is used by a campaign")
     bucket = AsyncGridFSBucket(db, bucket_name=BUCKET)
     await bucket.delete(file["_id"])
 
 
-async def _attach(db, campaign_id, image_id: str, *, settings: Settings, clock: Clock, actor: str) -> dict:
-    fresh = await db.campaigns.find_one({"_id": campaign_id})  # generation can take ~20 s; use the latest rev
+async def _attach_platform(
+    db, campaign_id, image_id: str, *, platform: str, settings: Settings, clock: Clock, actor: str
+) -> dict:
+    fresh = await db.campaigns.find_one({"_id": campaign_id})
     if fresh is None:
         raise NotFound("Campaign not found")
-    return await update_draft(db, fresh, {"image_id": image_id}, settings=settings, clock=clock, actor=actor)
+
+    p_ads = dict(fresh.get("platform_ads") or {})
+    ad = dict(get_platform_ad(fresh, platform))
+    ad["image_id"] = image_id
+    p_ads[platform] = ad
+
+    changes = {f"platform_ads.{platform}.image_id": image_id}
+    if platform == "instagram":
+        changes["image_id"] = image_id
+
+    simulated = {**fresh, "platform_ads": p_ads}
+    if platform == "instagram":
+        simulated["image_id"] = image_id
+    simulated["missing_fields"] = missing_fields(simulated)
+    changes["missing_fields"] = simulated["missing_fields"]
+    changes["updated_at"] = clock.now()
+
+    updated = await db.campaigns.find_one_and_update(
+        {"_id": campaign_id, "status": AdState.DRAFT.value, "rev": fresh.get("rev", 0)},
+        {"$set": changes, "$inc": {"rev": 1}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if updated is None:
+        raise AppError("The campaign was changed by another request; reload and try again")
+    return updated
 
 
 async def generate_campaign_image(
-    db, campaign: dict, generator: ImageGenerator, *, extra: str, settings: Settings, clock: Clock
+    db,
+    campaign: dict,
+    generator: ImageGenerator,
+    *,
+    extra: str = "",
+    platform: str = "instagram",
+    settings: Settings,
+    clock: Clock,
 ) -> dict:
     require_editable(campaign)
-    prompt = build_prompt(campaign.get("image_prompt") or campaign.get("title") or "Product photo", extra)
+    p_ad = get_platform_ad(campaign, platform)
+    prompt_base = (
+        p_ad.get("image_prompt") or campaign.get("image_prompt") or campaign.get("title") or "Product photo"
+    )
+    prompt = build_prompt(prompt_base, extra, platform=platform)
+
+    ratio = p_ad.get("ratio")
+    if not ratio:
+        try:
+            ratio = get_spec(platform).media.image.default_ratio
+        except Exception:
+            ratio = "4:5"
+    target_size = target_size_for_platform(platform, ratio=ratio)
+
     try:
-        data = normalize_square(await generator.generate(prompt))
+        raw_bytes = await generator.generate(prompt)
+        data = normalize_image(raw_bytes, target_size=target_size, platform=platform)
     except ImageRejected as exc:
         raise ImageGenerationFailed(f"The image model returned an unusable image: {exc}") from exc
+
     image_id = await store_image(
         db,
         data,
@@ -113,20 +184,36 @@ async def generate_campaign_image(
         source="generated",
         prompt=prompt,
         content_type="image/jpeg",
-        filename=f"generated-{campaign['_id']}.jpg",
+        filename=f"generated-{platform}-{campaign['_id']}.jpg",
     )
-    return await _attach(db, campaign["_id"], image_id, settings=settings, clock=clock, actor="agent")
+    return await _attach_platform(
+        db, campaign["_id"], image_id, platform=platform, settings=settings, clock=clock, actor="agent"
+    )
 
 
 async def upload_campaign_image(
-    db, campaign: dict, data: bytes, *, filename: str, settings: Settings, clock: Clock
+    db,
+    campaign: dict,
+    data: bytes,
+    *,
+    filename: str,
+    platform: str = "instagram",
+    settings: Settings,
+    clock: Clock,
 ) -> dict:
     require_editable(campaign)
     try:
-        check_instagram_image(data)  # reject undersized or unsupported sources before any upscaling
-        data = normalize_square(data)
+        if platform == "linkedin":
+            check_linkedin_image(data)
+        else:
+            check_instagram_image(data)
+        p_ad = get_platform_ad(campaign, platform)
+        ratio = p_ad.get("ratio")
+        target_size = target_size_for_platform(platform, ratio=ratio)
+        data = normalize_image(data, target_size=target_size, platform=platform)
     except ImageRejected as exc:
         raise ImageInvalid(str(exc)) from exc
+
     image_id = await store_image(
         db,
         data,
@@ -137,10 +224,16 @@ async def upload_campaign_image(
         content_type="image/jpeg",
         filename=f"{filename.rsplit('.', 1)[0]}.jpg",
     )
-    return await _attach(db, campaign["_id"], image_id, settings=settings, clock=clock, actor="user")
+    return await _attach_platform(
+        db, campaign["_id"], image_id, platform=platform, settings=settings, clock=clock, actor="user"
+    )
 
 
-async def use_library_image(db, campaign: dict, image_id: str, *, settings: Settings, clock: Clock) -> dict:
+async def use_library_image(
+    db, campaign: dict, image_id: str, *, platform: str = "instagram", settings: Settings, clock: Clock
+) -> dict:
     require_editable(campaign)
     await owned_image(db, image_id, campaign["user_id"])
-    return await update_draft(db, campaign, {"image_id": image_id}, settings=settings, clock=clock)
+    return await _attach_platform(
+        db, campaign["_id"], image_id, platform=platform, settings=settings, clock=clock, actor="user"
+    )

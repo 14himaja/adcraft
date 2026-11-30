@@ -20,7 +20,7 @@ from app.domain.rules import OBJECTIVES
 from app.errors import AppError, NotFound
 from app.services.transitions import ConcurrentModification, IllegalTransition
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_AUDIENCE = {
     "countries": [],
     "cities": [],
@@ -41,6 +41,9 @@ PUBLIC_KEYS = (
     "currency",
     "start_date",
     "end_date",
+    "platforms",
+    "platform_ads",
+    "platform_status",
     "variants",
     "selected_variant",
     "chat",
@@ -59,6 +62,64 @@ PUBLIC_KEYS = (
     "created_at",
     "updated_at",
 )
+
+
+def get_platform_ad(doc: dict, platform: str) -> dict:
+    platform_ads = doc.get("platform_ads") or {}
+    if platform in platform_ads:
+        return platform_ads[platform]
+    if platform == "instagram":
+        return {
+            "variants": doc.get("variants") or [],
+            "selected_variant": doc.get("selected_variant", 0),
+            "image_id": doc.get("image_id"),
+            "image_prompt": doc.get("image_prompt", ""),
+            "media_type": "image",
+            "ratio": doc.get("ratio", "4:5"),
+            "overrides": {},
+            "notes": [],
+        }
+    default_ratio = "4:5"
+    try:
+        from app.domain.platform_specs import get_spec
+
+        spec = get_spec(platform)
+        default_ratio = spec.media.image.default_ratio
+    except Exception:
+        pass
+    return {
+        "variants": [],
+        "selected_variant": 0,
+        "image_id": None,
+        "image_prompt": "",
+        "media_type": "image",
+        "ratio": default_ratio,
+        "overrides": {},
+        "notes": [],
+    }
+
+
+def compute_platform_status(doc: dict) -> dict[str, dict]:
+    from app.domain.platform_specs import validate_platform_ad
+
+    status: dict[str, dict] = {}
+    platforms = doc.get("platforms") or ["instagram"]
+    for p in platforms:
+        ad = get_platform_ad(doc, p)
+        try:
+            problems, checks = validate_platform_ad(p, ad, campaign=doc)
+            status[p] = {
+                "ready": len(problems) == 0,
+                "problems": problems,
+                "checks": [c.to_dict() for c in checks],
+            }
+        except Exception as exc:
+            status[p] = {
+                "ready": False,
+                "problems": [str(exc)],
+                "checks": [],
+            }
+    return status
 
 
 class InvalidCampaign(AppError):
@@ -111,6 +172,8 @@ async def create_draft(
         "currency": "INR",
         "start_date": None,
         "end_date": None,
+        "platforms": ["instagram"],
+        "platform_ads": {},
         "variants": [],
         "selected_variant": 0,
         "image_prompt": "",
@@ -129,6 +192,24 @@ async def create_draft(
         **(extra or {}),
         **fields,
     }
+    platforms = doc.get("platforms") or ["instagram"]
+    doc["platforms"] = platforms
+    platform_ads = doc.get("platform_ads") or {}
+    if "instagram" in platforms and "instagram" not in platform_ads:
+        platform_ads["instagram"] = get_platform_ad(doc, "instagram")
+    doc["platform_ads"] = platform_ads
+
+    if "instagram" in platform_ads:
+        ig = platform_ads["instagram"]
+        if "variants" in ig and ig["variants"]:
+            doc["variants"] = ig["variants"]
+        if "selected_variant" in ig:
+            doc["selected_variant"] = ig["selected_variant"]
+        if "image_id" in ig:
+            doc["image_id"] = ig["image_id"]
+        if "image_prompt" in ig:
+            doc["image_prompt"] = ig["image_prompt"]
+
     _check(doc, set(fields), settings, clock)
     doc["missing_fields"] = missing_fields(doc)
     doc["_id"] = (await db.campaigns.insert_one(doc)).inserted_id
@@ -170,6 +251,25 @@ async def update_draft(
         doc.get("variants") or [1]
     ):
         changes["selected_variant"] = doc["selected_variant"] = 0  # variants shrank
+
+    # Sync platform_ads and top-level fields for Instagram
+    if "platform_ads" in changes and isinstance(changes["platform_ads"], dict):
+        ig = changes["platform_ads"].get("instagram")
+        if ig and isinstance(ig, dict):
+            for k in ("variants", "image_id", "image_prompt"):
+                if k in ig and k not in changes:
+                    changes[k] = doc[k] = ig[k]
+            if "selected_variant" in ig and "selected_variant" not in changes:
+                changes["selected_variant"] = doc["selected_variant"] = ig["selected_variant"]
+    elif any(k in changes for k in ("variants", "selected_variant", "image_id", "image_prompt")):
+        p_ads = dict(doc.get("platform_ads") or {})
+        ig = dict(p_ads.get("instagram") or get_platform_ad(doc, "instagram"))
+        for k in ("variants", "selected_variant", "image_id", "image_prompt"):
+            if k in changes:
+                ig[k] = changes[k]
+        p_ads["instagram"] = ig
+        changes["platform_ads"] = doc["platform_ads"] = p_ads
+
     _check(doc, set(changes), settings, clock)
     updated = await db.campaigns.find_one_and_update(
         {"_id": campaign["_id"], "status": AdState.DRAFT.value, "rev": campaign.get("rev", 0)},
@@ -190,6 +290,41 @@ async def update_draft(
         campaign_id=campaign["_id"],
     )
     return updated
+
+
+async def update_platform_ad(
+    db,
+    campaign: dict,
+    platform: str,
+    ad_changes: dict,
+    *,
+    settings: Settings,
+    clock: Clock,
+    actor: str = "user",
+) -> dict:
+    require_editable(campaign)
+    from app.domain.platform_specs import get_spec, validate_platform_ad
+
+    get_spec(platform)
+
+    p_ads = dict(campaign.get("platform_ads") or {})
+    current_ad = dict(get_platform_ad(campaign, platform))
+
+    for k, v in ad_changes.items():
+        if k == "overrides" and isinstance(v, dict):
+            cur_overrides = dict(current_ad.get("overrides") or {})
+            cur_overrides.update(v)
+            current_ad["overrides"] = cur_overrides
+        else:
+            current_ad[k] = v
+
+    problems, _ = validate_platform_ad(platform, current_ad, campaign=campaign)
+    if problems:
+        raise InvalidCampaign("; ".join(problems), {"problems": problems})
+
+    p_ads[platform] = current_ad
+    updates = {"platform_ads": p_ads}
+    return await update_draft(db, campaign, updates, settings=settings, clock=clock, actor=actor)
 
 
 async def list_owned(db, user_id) -> list[dict]:
@@ -249,7 +384,10 @@ async def duplicate_campaign(
 
 async def delete_owned(db, campaign: dict, *, container=None) -> None:
     from app.services.social_knowledge import deactivate_campaign_knowledge
-    await deactivate_campaign_knowledge(db, campaign["_id"], clock=container.clock if container else None, status="deleted")
+
+    await deactivate_campaign_knowledge(
+        db, campaign["_id"], clock=container.clock if container else None, status="deleted"
+    )
     if container is not None:
         from app.services.ad_lifecycle import delete_meta_objects
 
@@ -263,9 +401,7 @@ async def delete_owned(db, campaign: dict, *, container=None) -> None:
             }
         )
         async for f in files:
-            other = await db.campaigns.find_one(
-                {"_id": {"$ne": campaign["_id"]}, "image_id": str(f["_id"])}
-            )
+            other = await db.campaigns.find_one({"_id": {"$ne": campaign["_id"]}, "image_id": str(f["_id"])})
             if not other:
                 await bucket.delete(f["_id"])
     await db.campaigns.delete_one({"_id": campaign["_id"], "user_id": campaign["user_id"]})
@@ -337,16 +473,37 @@ def _iso(value):
 
 
 def serialize(doc: dict, settings: Settings) -> dict:
-    view = doc if doc.get("schema_version") == SCHEMA_VERSION else _legacy_view(doc)
+    if doc.get("schema_version") in (2, 3):
+        view = doc
+    else:
+        view = _legacy_view(doc)
     status = view.get("status")
     reason = special_reason(view)
     warnings = list(view.get("warnings") or []) + ([f"Special ad category: {reason}"] if reason else [])
     missing = missing_fields(view)
     minor = view.get("daily_budget_minor")
     image_id = view.get("image_id")
+    platforms = view.get("platforms") or ["instagram"]
+    platform_ads = {
+        p: {
+            **get_platform_ad(view, p),
+            "image_url": f"/api/v1/images/{get_platform_ad(view, p).get('image_id')}"
+            if get_platform_ad(view, p).get("image_id")
+            else None,
+        }
+        for p in platforms
+    }
+    platform_status = compute_platform_status(view)
     return {
         "id": str(doc["_id"]),
-        **{key: view.get(key) for key in PUBLIC_KEYS},
+        **{
+            key: view.get(key)
+            for key in PUBLIC_KEYS
+            if key not in ("platforms", "platform_ads", "platform_status")
+        },
+        "platforms": platforms,
+        "platform_ads": platform_ads,
+        "platform_status": platform_status,
         "created_at": _iso(view.get("created_at")),
         "updated_at": _iso(view.get("updated_at")),
         "daily_budget": from_minor(minor) if minor is not None else None,

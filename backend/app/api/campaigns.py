@@ -77,20 +77,47 @@ class CampaignFields(BaseModel):
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3)]
 
 
+class PlatformAdFields(BaseModel):
+    selected_variant: int | None = Field(None, ge=0)
+    variants: list[Variant] | None = None
+    call_to_action: str | None = None
+    image_id: str | None = None
+    ratio: str | None = None
+    media_type: str | None = None
+    overrides: dict | None = None
+
+    def to_fields(self) -> dict:
+        fields = {k: v for k, v in self.model_dump(exclude_unset=True).items() if v is not None}
+        if "variants" in fields and fields["variants"] is not None:
+            fields["variants"] = [v if isinstance(v, dict) else v.model_dump() for v in fields["variants"]]
+        return fields
+
+
 class DraftBody(BaseModel):
     idea: Annotated[Text, StringConstraints(max_length=2000)]
+    platforms: list[str] = Field(default_factory=lambda: ["instagram"])
+    details: dict | None = None
 
 
 class ImproveBody(BaseModel):
     instruction: Annotated[Text, StringConstraints(max_length=500)]
+    platform: str = "instagram"
 
 
 class ChatBody(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    platform: str = "all"
 
 
 class ConfirmBody(BaseModel):
     confirm: Literal[True]
+
+
+@router.get("/platform-specs")
+async def get_platform_specs(user: UserDep) -> list[dict]:
+    from app.domain.platform_specs import list_specs
+
+    return [spec.to_dict() for spec in list_specs()]
 
 
 @router.get("")
@@ -110,7 +137,26 @@ async def create_campaign(
 
 @router.post("/draft")
 async def draft_campaign(body: DraftBody, user: UserDep, db: DbDep, container: ContainerDep) -> dict:
-    doc = await ad_studio.draft_campaign(db, user_id=user["_id"], idea=body.idea, container=container)
+    from app.domain.platform_specs import get_spec
+
+    if not body.platforms:
+        raise campaigns.InvalidCampaign("At least one platform must be selected")
+    for p in body.platforms:
+        try:
+            spec = get_spec(p)
+        except ValueError:
+            raise campaigns.InvalidCampaign(f"Unknown platform '{p}'") from None
+        if spec.status == "coming_soon":
+            raise campaigns.InvalidCampaign(f"Platform '{p}' is not available yet (coming soon)")
+
+    doc = await ad_studio.draft_campaign(
+        db,
+        user_id=user["_id"],
+        idea=body.idea,
+        platforms=body.platforms,
+        details=body.details,
+        container=container,
+    )
     return campaigns.serialize(doc, container.settings)
 
 
@@ -119,15 +165,77 @@ async def improve_copy(
     campaign_id: str, body: ImproveBody, user: UserDep, db: DbDep, container: ContainerDep
 ) -> dict:
     campaign = await campaigns.get_owned(db, campaign_id, user["_id"])
-    doc = await ad_studio.improve_campaign_copy(db, campaign, body.instruction, container=container)
+    doc = await ad_studio.improve_campaign_copy(
+        db, campaign, body.instruction, platform=body.platform, container=container
+    )
     return campaigns.serialize(doc, container.settings)
 
 
 @router.post("/{campaign_id}/chat")
 async def chat(campaign_id: str, body: ChatBody, user: UserDep, db: DbDep, container: ContainerDep) -> dict:
     campaign = await campaigns.get_owned(db, campaign_id, user["_id"])
-    doc, reply, warnings = await ad_studio.chat_campaign(db, campaign, body.message, container=container)
+    doc, reply, warnings = await ad_studio.chat_campaign(
+        db, campaign, body.message, platform=body.platform, container=container
+    )
     return {"campaign": campaigns.serialize(doc, container.settings), "reply": reply, "warnings": warnings}
+
+
+@router.put("/{campaign_id}/platforms/{platform}")
+async def update_platform_ad(
+    campaign_id: str,
+    platform: str,
+    body: PlatformAdFields,
+    user: UserDep,
+    db: DbDep,
+    settings: SettingsDep,
+    container: ContainerDep,
+) -> dict:
+    campaign = await campaigns.get_owned(db, campaign_id, user["_id"])
+    doc = await campaigns.update_platform_ad(
+        db,
+        campaign,
+        platform,
+        body.to_fields(),
+        settings=settings,
+        clock=container.clock,
+    )
+    return campaigns.serialize(doc, settings)
+
+
+@router.post("/{campaign_id}/platforms/{platform}/regenerate")
+async def regenerate_platform_ad(
+    campaign_id: str,
+    platform: str,
+    user: UserDep,
+    db: DbDep,
+    container: ContainerDep,
+) -> dict:
+    campaign = await campaigns.get_owned(db, campaign_id, user["_id"])
+    doc = await ad_studio.regenerate_platform_ads(db, campaign, platform, container=container)
+    return campaigns.serialize(doc, container.settings)
+
+
+@router.post("/{campaign_id}/platforms/{platform}/image/generate")
+async def generate_platform_image(
+    campaign_id: str,
+    platform: str,
+    user: UserDep,
+    db: DbDep,
+    container: ContainerDep,
+) -> dict:
+    campaign = await campaigns.get_owned(db, campaign_id, user["_id"])
+    from app.services import image_store
+
+    doc = await image_store.generate_campaign_image(
+        db,
+        campaign,
+        container.image_generator,
+        extra="",
+        platform=platform,
+        settings=container.settings,
+        clock=container.clock,
+    )
+    return campaigns.serialize(doc, container.settings)
 
 
 @router.get("/{campaign_id}")
@@ -314,4 +422,3 @@ async def duplicate_campaign(
         db, campaign, settings=settings, clock=container.clock, actor="user"
     )
     return campaigns.serialize(copy_doc, settings)
-

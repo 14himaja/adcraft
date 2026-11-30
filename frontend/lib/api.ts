@@ -1,3 +1,19 @@
+import type {
+  PlatformSpec,
+  PlatformAd,
+  PlatformStatus,
+  PlatformCheck,
+  AdDetails,
+} from './types';
+
+export type {
+  PlatformSpec,
+  PlatformAd,
+  PlatformStatus,
+  PlatformCheck,
+  AdDetails,
+};
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -228,6 +244,10 @@ export type Campaign = {
   ai_recommended_hashtags?: string[] | null;
   can_publish: boolean;
   live_delivery_enabled?: boolean;
+  /** Multi-platform ad studio fields */
+  platforms?: string[];
+  platform_ads?: Record<string, PlatformAd>;
+  platform_status?: Record<string, PlatformStatus>;
   /** Why the text looks like a Meta special ad category (jobs, housing, credit, politics), or null. */
   special_category_reason?: string | null;
   not_special_category?: boolean | null;
@@ -274,13 +294,33 @@ const post = <T,>(path: string, body: unknown = {}) => api<T>(path, { method: 'P
 const put = <T,>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body: JSON.stringify(body) });
 const c = (id: string) => `/v1/campaigns/${encodeURIComponent(id)}`;
 
+export const getPlatformSpecs = () => api<PlatformSpec[]>('/v1/campaigns/platform-specs');
 export const getCampaigns = () => api<Campaign[]>('/v1/campaigns');
 export const getCampaign = (id: string) => api<Campaign>(c(id));
-export const createDraftFromIdea = (idea: string) => post<Campaign>('/v1/campaigns/draft', { idea });
+export const createDraftFromIdea = (
+  idea: string,
+  platforms?: string[],
+  details?: AdDetails
+) =>
+  post<Campaign>('/v1/campaigns/draft', {
+    idea,
+    ...(platforms && platforms.length > 0 ? { platforms } : {}),
+    ...(details ? { details } : {}),
+  });
+export const updatePlatformAd = (campaignId: string, platform: string, data: Partial<PlatformAd>) =>
+  put<Campaign>(`/v1/campaigns/${encodeURIComponent(campaignId)}/platforms/${encodeURIComponent(platform)}`, data);
+export const regeneratePlatformAds = (campaignId: string, platform: string) =>
+  post<Campaign>(`/v1/campaigns/${encodeURIComponent(campaignId)}/platforms/${encodeURIComponent(platform)}/regenerate`);
+export const generatePlatformImage = (campaignId: string, platform: string, prompt?: string) =>
+  post<Campaign>(
+    `/v1/campaigns/${encodeURIComponent(campaignId)}/platforms/${encodeURIComponent(platform)}/image/generate`,
+    prompt ? { prompt } : {}
+  );
 export const createCampaign = (fields: CampaignFields) => post<Campaign>('/v1/campaigns', fields);
 export const updateCampaign = (id: string, fields: CampaignFields) => put<Campaign>(c(id), fields);
 export type ChatTurn = { campaign: Campaign; reply: string; warnings: string[] };
-export const chatCampaign = (id: string, message: string) => post<ChatTurn>(`${c(id)}/chat`, { message });
+export const chatCampaign = (id: string, message: string, platform?: string) =>
+  post<ChatTurn>(`${c(id)}/chat`, { message, ...(platform ? { platform } : {}) });
 export const improveCopy = (id: string, instruction: string) => post<Campaign>(`${c(id)}/copy/improve`, { instruction });
 export const regenerateImage = (id: string, prompt?: string) =>
   post<Campaign>(`${c(id)}/image/generate`, prompt ? { prompt } : {});

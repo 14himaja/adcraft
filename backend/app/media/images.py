@@ -8,12 +8,19 @@ from typing import Protocol
 from google import genai
 from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
-from app.domain.media import ImageRejected, check_instagram_image
+from app.domain.media import ImageRejected, check_instagram_image, check_linkedin_image
 from app.errors import AppError
 
 SIZE = 1080
 PROMPT_SUFFIX = "Square 1:1 Instagram ad creative; quoted text exactly once, no other text or watermarks."
 FREE_PROMPT_MAX = 238  # + ", no text" stays within the free endpoint's 250 characters
+
+RATIO_SIZES: dict[str, tuple[int, int]] = {
+    "1:1": (1080, 1080),
+    "4:5": (1080, 1350),
+    "1.91:1": (1200, 628),
+    "9:16": (1080, 1920),
+}
 
 
 class ImageGenerationFailed(AppError):
@@ -24,8 +31,24 @@ class ImageGenerator(Protocol):
     async def generate(self, prompt: str) -> bytes: ...
 
 
-def build_prompt(image_prompt: str, extra: str = "") -> str:
-    return " ".join(part.strip() for part in (image_prompt, extra, PROMPT_SUFFIX) if part and part.strip())
+def target_size_for_platform(platform: str, ratio: str | None = None) -> tuple[int, int]:
+    if ratio and ratio in RATIO_SIZES:
+        return RATIO_SIZES[ratio]
+    if platform in ("instagram", "facebook"):
+        return RATIO_SIZES["4:5"]
+    if platform == "linkedin":
+        return RATIO_SIZES["1.91:1"]
+    return RATIO_SIZES["1:1"]
+
+
+def build_prompt(image_prompt: str, extra: str = "", platform: str = "instagram") -> str:
+    if platform == "linkedin":
+        suffix = "Landscape 1.91:1 LinkedIn ad creative, clean, professional single image ad."
+    elif platform == "facebook":
+        suffix = "Vertical 4:5 Facebook feed ad creative; scroll-stopping and native style."
+    else:
+        suffix = PROMPT_SUFFIX
+    return " ".join(part.strip() for part in (image_prompt, extra, suffix) if part and part.strip())
 
 
 def _jpeg(img: Image.Image) -> bytes:
@@ -34,20 +57,30 @@ def _jpeg(img: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def normalize_square(data: bytes) -> bytes:
-    """Centre-crop to 1:1, resize to 1080x1080, JPEG q90, then the Instagram checks."""
+def normalize_image(
+    data: bytes, target_size: tuple[int, int] = (1080, 1080), platform: str = "instagram"
+) -> bytes:
+    """Crop and resize to target_size, then apply platform checks."""
     try:
         with Image.open(BytesIO(data)) as img:
-            square = ImageOps.fit(img.convert("RGB"), (SIZE, SIZE), Image.Resampling.LANCZOS)
+            fitted = ImageOps.fit(img.convert("RGB"), target_size, Image.Resampling.LANCZOS)
     except (UnidentifiedImageError, OSError) as exc:
         raise ImageRejected("File is not a valid image") from exc
-    out = _jpeg(square)
-    check_instagram_image(out)
+    out = _jpeg(fitted)
+    if platform == "linkedin":
+        check_linkedin_image(out)
+    else:
+        check_instagram_image(out)
     return out
 
 
+def normalize_square(data: bytes) -> bytes:
+    """Centre-crop to 1:1, resize to 1080x1080, JPEG q90, then the Instagram checks."""
+    return normalize_image(data, target_size=(SIZE, SIZE), platform="instagram")
+
+
 class FakeImageGenerator:
-    """Offline/test generator: a coloured square with the prompt's first words. Deterministic."""
+    """Offline/test generator: a coloured image with the prompt's first words. Deterministic."""
 
     def __init__(self, *, fail: bool = False):
         self.fail = fail
@@ -58,7 +91,8 @@ class FakeImageGenerator:
         if self.fail:
             raise ImageGenerationFailed("Fake image generator was told to fail")
         r, g, b = hashlib.sha256(prompt.encode()).digest()[:3]
-        img = Image.new("RGB", (SIZE, SIZE), (r, g, b))
+        # Generate at 1200x1350 so any target crop from 4:5 to 1.91:1 fits cleanly
+        img = Image.new("RGB", (1200, 1350), (r, g, b))
         words = " ".join(prompt.split()[:5])
         ImageDraw.Draw(img).text((60, 500), words, fill=(255, 255, 255), font=ImageFont.load_default(56))
         return _jpeg(img)
@@ -74,9 +108,6 @@ class AIImageGenerator:
 
         import httpx
 
-        # The free endpoint refuses prompts over 250 characters (HTTP 402), so send the art
-        # director's lead sentence cut at a word, and keep "no text" in. A fresh seed makes
-        # "New image" give a different picture for the same prompt.
         lead = textwrap.shorten(prompt.replace(PROMPT_SUFFIX, ""), width=FREE_PROMPT_MAX, placeholder="")
         encoded = urllib.parse.quote(f"{lead.rstrip(' .,')}, no text")
         seed = secrets.randbelow(1_000_000)
@@ -86,7 +117,7 @@ class AIImageGenerator:
                 resp = await client.get(url)
                 if resp.status_code == 200 and len(resp.content) > 1000:
                     return normalize_square(resp.content)
-        except Exception as exc:  # timeouts have an empty message, so name the error type too
+        except Exception as exc:
             raise ImageGenerationFailed(
                 f"AI image generation failed: {type(exc).__name__} {exc}"[:180]
             ) from exc
@@ -116,14 +147,11 @@ class GeminiImageGenerator:
                     if part.inline_data and part.inline_data.data:
                         return part.inline_data.data
         except Exception as exc:
-            # If a test client mock was injected in unit tests, raise as expected by tests
             if self._is_test_client:
                 raise ImageGenerationFailed(f"The image model failed: {str(exc)[:200]}") from exc
-            # Otherwise (e.g. 429 quota or free tier limits), generate an AI image from the title/prompt
             ai_gen = AIImageGenerator()
             return await ai_gen.generate(prompt)
 
-        # If no image was returned by Gemini, fallback to AI image generator
         if not self._is_test_client:
             ai_gen = AIImageGenerator()
             return await ai_gen.generate(prompt)
@@ -150,7 +178,7 @@ class OpenAIImageGenerator:
             response = await self._client.images.generate(
                 model=self.model, prompt=prompt, size="1024x1024", n=1, **extra
             )
-        except Exception as exc:  # quota, billing, safety refusals, network
+        except Exception as exc:
             raise ImageGenerationFailed(f"The OpenAI image model failed: {str(exc)[:200]}") from exc
         image = (response.data or [None])[0]
         if image is None or not image.b64_json:

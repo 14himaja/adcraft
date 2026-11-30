@@ -3,8 +3,10 @@
 import React, { useState, useRef } from 'react';
 import Image from 'next/image';
 import { ArrowRight, Sparkles, ShieldCheck } from 'lucide-react';
-import { Campaign, createDraftFromIdea } from '../lib/api';
+import { Campaign, createDraftFromIdea, AdDetails } from '../lib/api';
 import { ErrorBox, errorMessage } from './Dialog';
+import { PlatformPicker, loadSavedPlatforms } from './PlatformPicker';
+import { AdDetailsPanel } from './AdDetailsPanel';
 
 export interface HeroBannerProps {
   onSubmitPrompt?: (prompt?: string) => void;
@@ -29,6 +31,8 @@ export function HeroBanner({
   const [prompt, setPrompt] = useState(initialPrompt);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(() => loadSavedPlatforms());
+  const [adDetails, setAdDetails] = useState<AdDetails>({});
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Follow the parent's prompt when it changes (adjusting state while rendering, not in an effect).
@@ -56,7 +60,7 @@ export function HeroBanner({
       setGenerating(true);
       setError(null);
       try {
-        const draft = await createDraftFromIdea(text);
+        const draft = await createDraftFromIdea(text, selectedPlatforms, adDetails);
         onDraftReady(draft);
       } catch (e) {
         setError(errorMessage(e));
@@ -172,6 +176,21 @@ export function HeroBanner({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Multi-Platform Selection & Optional Details */}
+          <div className="space-y-3.5 max-w-xl pt-2">
+            <PlatformPicker
+              selected={selectedPlatforms}
+              onChange={setSelectedPlatforms}
+              disabled={generating}
+            />
+
+            <AdDetailsPanel
+              details={adDetails}
+              onChange={setAdDetails}
+              disabled={generating}
+            />
           </div>
         </div>
 

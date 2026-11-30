@@ -6,8 +6,10 @@ import {
   CTA_OPTIONS,
   Campaign,
   CampaignFields,
+  PlatformSpec,
   chatCampaign,
   createDraftFromIdea,
+  getPlatformSpecs,
   updateCampaign,
   uploadCampaignImage,
 } from '../lib/api';
@@ -15,6 +17,7 @@ import { EXAMPLE_IDEAS } from './AIAssistantCard';
 import { ErrorBox, btnPrimary, btnSecondary, errorMessage } from './Dialog';
 import { PublishFlow, fieldLabel, publishBlockReason } from './PublishFlow';
 import { AdPreview, ctaLabel } from './StudioCreativeStep';
+import { PlatformAdResults } from './PlatformAdResults';
 
 type Message = { role: 'user' | 'assistant'; text: string; warnings?: string[] };
 
@@ -70,43 +73,68 @@ function DraftCard({ draft, busy, onPatch, onImage, onPublish, onAdvanced, onAsk
   const setCta = (cta: string) =>
     onPatch({ variants: draft.variants.map((x, i) => (i === draft.selected_variant ? { ...x, call_to_action: cta } : x)) });
 
-  return (
-    <div className="border-b border-[#EDE6DD] dark:border-white/10 py-4 grid grid-cols-1 md:grid-cols-[280px_1fr] gap-5">
-      <div className="space-y-2 flex flex-col items-center">
-        <AdPreview campaign={draft} />
-        <div className="flex gap-2">
-          <button type="button" className={btnSecondary} disabled={busy} onClick={() => onAsk(NEW_IMAGE)}>
-            <RefreshCw className="w-3.5 h-3.5" /><span>New image</span>
-          </button>
-          <button type="button" className={btnSecondary} disabled={busy} onClick={() => fileRef.current?.click()}>
-            <Upload className="w-3.5 h-3.5" /><span>Upload</span>
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/jpeg,image/png"
-            aria-label="Upload your own image"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (file) onImage((id) => uploadCampaignImage(id, file), 'Uploading your image…');
-            }}
-          />
-        </div>
-      </div>
+  const hasPlatformAds = Boolean(draft.platform_ads && Object.keys(draft.platform_ads).length > 0);
 
-      <div className="space-y-4 min-w-0">
-        <p className="text-sm font-bold">{draft.title || 'Untitled ad'}</p>
-        {draft.variants.length > 1 && (
-          <Options label="Ad text">
-            {draft.variants.map((x, i) => (
-              <button key={i} type="button" aria-pressed={i === draft.selected_variant} disabled={busy} className={chip(i === draft.selected_variant)} onClick={() => onPatch({ selected_variant: i })}>
-                {x.headline}
+  return (
+    <div className="border-b border-[#EDE6DD] dark:border-white/10 py-4 space-y-4">
+      {hasPlatformAds ? (
+        <PlatformAdResults
+          campaign={draft}
+          onCampaignUpdated={(updated) => onPatch(updated)}
+          onPublishInstagram={onPublish}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-5">
+          <div className="space-y-2 flex flex-col items-center">
+            <AdPreview campaign={draft} />
+            <div className="flex gap-2">
+              <button type="button" className={btnSecondary} disabled={busy} onClick={() => onAsk(NEW_IMAGE)}>
+                <RefreshCw className="w-3.5 h-3.5" /><span>New image</span>
               </button>
-            ))}
-          </Options>
-        )}
+              <button type="button" className={btnSecondary} disabled={busy} onClick={() => fileRef.current?.click()}>
+                <Upload className="w-3.5 h-3.5" /><span>Upload</span>
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/jpeg,image/png"
+                aria-label="Upload your own image"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) onImage((id) => uploadCampaignImage(id, file), 'Uploading your image…');
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-4 min-w-0">
+            <p className="text-sm font-bold">{draft.title || 'Untitled ad'}</p>
+            {draft.variants.length > 1 && (
+              <Options label="Ad text">
+                {draft.variants.map((x, i) => (
+                  <button key={i} type="button" aria-pressed={i === draft.selected_variant} disabled={busy} className={chip(i === draft.selected_variant)} onClick={() => onPatch({ selected_variant: i })}>
+                    {x.headline}
+                  </button>
+                ))}
+              </Options>
+            )}
+            {v && (
+              <Options label="Button">
+                {CTA_OPTIONS.map((cta) => (
+                  <button key={cta} type="button" aria-pressed={v.call_to_action === cta} disabled={busy} className={chip(v.call_to_action === cta)} onClick={() => setCta(cta)}>
+                    {ctaLabel(cta)}
+                  </button>
+                ))}
+              </Options>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Campaign Settings: Budget, Duration, Audience & Actions */}
+      <div className="space-y-4 pt-2 border-t border-[#EDE6DD] dark:border-white/10">
         <Options label="Daily budget">
           {BUDGETS.map((b) => (
             <button key={b} type="button" aria-pressed={draft.daily_budget === b} disabled={busy} className={chip(draft.daily_budget === b)} onClick={() => onPatch({ daily_budget: b })}>
@@ -130,15 +158,6 @@ function DraftCard({ draft, busy, onPatch, onImage, onPublish, onAdvanced, onAsk
             </button>
           ))}
         </Options>
-        {v && (
-          <Options label="Button">
-            {CTA_OPTIONS.map((cta) => (
-              <button key={cta} type="button" aria-pressed={v.call_to_action === cta} disabled={busy} className={chip(v.call_to_action === cta)} onClick={() => setCta(cta)}>
-                {ctaLabel(cta)}
-              </button>
-            ))}
-          </Options>
-        )}
         <Options label={`Who sees it · ages ${a.age_min}-${a.age_max}${a.genders === 'ALL' ? '' : `, ${a.genders.toLowerCase()}`}`}>
           {a.countries.map((c) => <span key={c} className={chip(false)}>{c === 'IN' ? 'All of India' : c}</span>)}
           {a.cities.map((c) => (
@@ -198,6 +217,7 @@ interface ChatStudioProps {
 
 export function ChatStudio({ campaign, onClose, onChanged, onAdvanced }: ChatStudioProps) {
   const [draft, setDraft] = useState<Campaign | null>(campaign);
+  const [scopePlatform, setScopePlatform] = useState<string>('all');
   const [messages, setMessages] = useState<Message[]>(() =>
     campaign
       ? [
@@ -244,7 +264,7 @@ export function ChatStudio({ campaign, onClose, onChanged, onAdvanced }: ChatStu
       });
     }
     return work('Updating your ad…', async () => {
-      const turn = await chatCampaign(draft.id, text);
+      const turn = await chatCampaign(draft.id, text, scopePlatform === 'all' ? undefined : scopePlatform);
       setDraft(turn.campaign);
       setMessages((m) => [...m, { role: 'assistant', text: turn.reply || 'Done.', warnings: turn.warnings }]);
     });
@@ -265,6 +285,31 @@ export function ChatStudio({ campaign, onClose, onChanged, onAdvanced }: ChatStu
           <button type="button" aria-label="Close chat" onClick={onClose} className="w-8 h-8 rounded-full border border-[#EDE6DD] dark:border-white/10 flex items-center justify-center text-[#7A6C63] hover:text-[#1F1A18] dark:hover:text-white cursor-pointer">
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Editing scope selector */}
+        <div className="px-5 py-2 bg-[#FAF8F5] dark:bg-white/[0.03] border-b border-[#EDE6DD] dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <span className="font-semibold text-[#7A6C63] dark:text-slate-400">
+            Editing Scope:
+          </span>
+          <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Chat platform edit scope">
+            {['all', 'instagram', 'facebook', 'linkedin'].map((p) => (
+              <button
+                key={p}
+                type="button"
+                role="radio"
+                aria-checked={scopePlatform === p}
+                onClick={() => setScopePlatform(p)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold capitalize transition-colors cursor-pointer ${
+                  scopePlatform === p
+                    ? 'bg-[#F26D5B] text-white shadow-xs'
+                    : 'bg-white dark:bg-white/5 border border-[#EDE6DD] dark:border-white/10 text-[#6E6058] dark:text-slate-300 hover:border-[#F26D5B]/50'
+                }`}
+              >
+                {p === 'all' ? 'All Platforms' : p}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4" aria-live="polite">
