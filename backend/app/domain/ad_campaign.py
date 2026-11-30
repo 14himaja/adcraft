@@ -109,6 +109,7 @@ def field_errors(
             errors.append(f"selected_variant: must point to one of the {len(variants)} variants")
     if "selected_hashtags" in changed:
         from app.domain.hashtags import validate_hashtag_list
+
         tags = doc.get("selected_hashtags")
         if tags is not None:
             if not isinstance(tags, list):
@@ -121,6 +122,10 @@ def field_errors(
 
 def missing_fields(doc: dict) -> list[str]:
     audience = doc.get("audience") or {}
+    platform_ads = doc.get("platform_ads") or {}
+    ig_ad = platform_ads.get("instagram") or {}
+    variants = ig_ad.get("variants") or doc.get("variants") or []
+    image_id = ig_ad.get("image_id") if "image_id" in ig_ad else doc.get("image_id")
     present = {
         "title": bool(doc.get("title")),
         "objective": doc.get("objective") in OBJECTIVES,
@@ -129,7 +134,7 @@ def missing_fields(doc: dict) -> list[str]:
         "daily_budget": bool(doc.get("daily_budget_minor")),
         "start_date": bool(doc.get("start_date")),
         "end_date": bool(doc.get("end_date")),
-        "variants": bool(check_variants(doc.get("variants") or [])[0]),
-        "image_id": bool(doc.get("image_id")),
+        "variants": bool(check_variants(variants)[0]),
+        "image_id": bool(image_id),
     }
     return [name for name, ok in present.items() if not ok]

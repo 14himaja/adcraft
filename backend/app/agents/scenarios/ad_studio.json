@@ -42,6 +42,98 @@
           }
         ],
         "image_prompt": "Bright square photo of a smiling college student coding Python on a laptop in a modern Bangalore cafe, warm natural light",
+        "platform_ads": [
+          {
+            "platform": "instagram",
+            "variants": [
+              {
+                "headline": "Learn Python in 30 days",
+                "primary_text": "Live classes, real projects and a mentor who reviews your code. Start your coding career this month.",
+                "description": "Weekend batches in Bangalore",
+                "call_to_action": "SIGN_UP",
+                "angle": "Pain -> Relief",
+                "why": "Addresses coding anxiety directly with mentorship promise."
+              },
+              {
+                "headline": "From zero to Python projects",
+                "primary_text": "Build 5 portfolio projects with step-by-step lessons designed for college students.",
+                "description": "Beginner friendly",
+                "call_to_action": "LEARN_MORE",
+                "angle": "Concrete Outcome",
+                "why": "Focuses on portfolio proof for internships."
+              },
+              {
+                "headline": "Code your first app this month",
+                "primary_text": "Small batches, live doubt-clearing and lifetime access to recordings. Seats fill fast.",
+                "description": "Enrol for the next batch",
+                "call_to_action": "SIGN_UP",
+                "angle": "Curiosity & Urgency",
+                "why": "Creates urgency with limited batch sizes."
+              }
+            ],
+            "image_prompt": "Bright square photo of a smiling college student coding Python on a laptop in a modern Bangalore cafe, warm natural light"
+          },
+          {
+            "platform": "facebook",
+            "variants": [
+              {
+                "headline": "Learn Python Fast",
+                "primary_text": "Live interactive classes, real project portfolio, and 1-on-1 mentor guidance. Weekend batches starting soon.",
+                "description": "Bangalore batches open",
+                "call_to_action": "SIGN_UP",
+                "angle": "Offer in Headline",
+                "why": "Keeps headline under 27 chars for optimal link-ad click-through."
+              },
+              {
+                "headline": "Build 5 Python Apps",
+                "primary_text": "Step-by-step curriculum built for beginners. Learn by building real software projects with expert mentorship.",
+                "description": "Beginner friendly",
+                "call_to_action": "LEARN_MORE",
+                "angle": "Direct Benefit",
+                "why": "Focuses on tangible skill building and practical outcomes."
+              },
+              {
+                "headline": "Start Coding Today",
+                "primary_text": "Get practical programming skills with lifetime access to materials and doubt-clearing sessions.",
+                "description": "Reserve your seat",
+                "call_to_action": "SIGN_UP",
+                "angle": "Urgent Action",
+                "why": "Encourages immediate action before registrations close."
+              }
+            ],
+            "image_prompt": "Vertical 4:5 Facebook feed ad creative; student collaborating on code in modern studio"
+          },
+          {
+            "platform": "linkedin",
+            "variants": [
+              {
+                "headline": "Upskill with Industry-Standard Python Engineering",
+                "primary_text": "78% of data and software roles require verified Python proficiency. Master production patterns with guided mentorship and build enterprise-grade portfolio projects.",
+                "description": "Bangalore executive weekend batches",
+                "call_to_action": "SIGN_UP",
+                "angle": "Industry Insight & Data",
+                "why": "Leads with verifiable market demand to appeal to working professionals."
+              },
+              {
+                "headline": "Transition into Software Roles with Practical Python Mastery",
+                "primary_text": "Structured curriculum covering data structures, APIs, and clean software architecture. Learn from seasoned staff engineers with weekly code reviews.",
+                "description": "Comprehensive weekend cohort",
+                "call_to_action": "LEARN_MORE",
+                "angle": "Career Mobility",
+                "why": "Positions Python as the definitive bridge to engineering roles."
+              },
+              {
+                "headline": "Accelerate Your Engineering Career with Hands-On Python",
+                "primary_text": "Small-batch professional cohort featuring live architecture discussions, Git-based workflows, and capstone project deployment.",
+                "description": "Admissions now open",
+                "call_to_action": "APPLY",
+                "angle": "Professional Rigor",
+                "why": "Emphasizes professional tooling and software engineering standards."
+              }
+            ],
+            "image_prompt": "Landscape 1.91:1 LinkedIn ad creative, clean branded workspace, professional coding environment"
+          }
+        ],
         "missing_info": [],
         "warnings": []
       }
@@ -76,7 +168,7 @@
   "ad_chat": [
     {
       "json": {
-        "reply": "Done: budget is now \u20b9200 a day for 14 days, Bangalore removed, and a new evening photo.",
+        "reply": "Done: budget is now ₹200 a day for 14 days, Bangalore removed, and a new evening photo.",
         "daily_budget_inr": 200,
         "duration_days": 14,
         "remove_city_names": [
